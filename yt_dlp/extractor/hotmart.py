@@ -1,8 +1,9 @@
 from .common import InfoExtractor
 from ..utils import (
+    ExtractorError,
     get_element_by_id,
-    traverse_obj,
     int_or_none,
+    traverse_obj,
     url_or_none,
 )
 
@@ -34,6 +35,26 @@ class HotmartIE(InfoExtractor):
 
         video_data_string = get_element_by_id('__NEXT_DATA__', webpage)
         video_data = self._parse_json(video_data_string, video_id, fatal=False)
+
+        # Hotmart renders a full error page (Next.js SSR) on player.hotmart.com/embed/*
+        # when the source video is broken (upload failed, upload_retries_cap_reached,
+        # deleted, etc). Detect it up front so callers get a clear, classifiable
+        # message instead of a downstream "No video formats found" that masks
+        # the real cause.
+        page_error = traverse_obj(
+            video_data,
+            ('props', 'pageProps', 'error'),
+        )
+        if isinstance(page_error, dict) and page_error.get('statusCode'):
+            raise ExtractorError(
+                'Hotmart reports the source video as unavailable '
+                '(pageProps.error.statusCode={}: {})'.format(
+                    page_error.get('statusCode'),
+                    page_error.get('title') or page_error.get('message') or 'unknown',
+                ),
+                expected=True,
+                video_id=video_id,
+            )
 
         title = self._html_search_meta(
             ['og:title', 'title', 'twitter:title'],
