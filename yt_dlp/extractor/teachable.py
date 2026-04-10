@@ -1,11 +1,13 @@
 import re
 
 from .common import InfoExtractor
-from .wistia import WistiaIE
+from .hotmart import HotmartIE
 from ..utils import (
-    ExtractorError,
     clean_html,
+    extract_attributes,
+    ExtractorError,
     get_element_by_class,
+    get_elements_html_by_class,
     int_or_none,
     strip_or_none,
     urlencode_postdata,
@@ -29,7 +31,7 @@ class TeachableBaseIE(InfoExtractor):
         'courses.workitdaily.com': 'workitdaily',
     }
 
-    _VALID_URL_SUB_TUPLE = (_URL_PREFIX, '|'.join(re.escape(site) for site in _SITES))
+    _VALID_URL_SUB_TUPLE = (_URL_PREFIX, '|'.join(re.escape(site) for site in _SITES.keys()))
 
     def _real_initialize(self):
         self._logged_in = False
@@ -43,8 +45,8 @@ class TeachableBaseIE(InfoExtractor):
             return
 
         login_page, urlh = self._download_webpage_handle(
-            f'https://{site}/sign_in', None,
-            f'Downloading {site} login page')
+            'https://%s/sign_in' % site, None,
+            'Downloading %s login page' % site)
 
         def is_logged(webpage):
             return any(re.search(p, webpage) for p in (
@@ -73,7 +75,7 @@ class TeachableBaseIE(InfoExtractor):
             post_url = urljoin(login_url, post_url)
 
         response = self._download_webpage(
-            post_url, None, f'Logging in to {site}',
+            post_url, None, 'Logging in to %s' % site,
             data=urlencode_postdata(login_form),
             headers={
                 'Content-Type': 'application/x-www-form-urlencoded',
@@ -82,8 +84,8 @@ class TeachableBaseIE(InfoExtractor):
 
         if '>I accept the new Privacy Policy<' in response:
             raise ExtractorError(
-                f'Unable to login: {site} asks you to accept new Privacy Policy. '
-                f'Go to https://{site}/ and accept.', expected=True)
+                'Unable to login: %s asks you to accept new Privacy Policy. '
+                'Go to https://%s/ and accept.' % (site, site), expected=True)
 
         # Successful login
         if is_logged(response):
@@ -93,7 +95,7 @@ class TeachableBaseIE(InfoExtractor):
         message = get_element_by_class('alert', response)
         if message is not None:
             raise ExtractorError(
-                f'Unable to login: {clean_html(message)}', expected=True)
+                'Unable to login: %s' % clean_html(message), expected=True)
 
         raise ExtractorError('Unable to log in')
 
@@ -102,28 +104,32 @@ class TeachableIE(TeachableBaseIE):
     _WORKING = False
     _VALID_URL = r'''(?x)
                     (?:
-                        {}https?://(?P<site_t>[a-zA-Z0-9.-]+)|
-                        https?://(?:www\.)?(?P<site>{})
+                        %shttps?://(?P<site_t>[a-zA-Z0-9.-]+)|
+                        https?://(?:www\.)?(?P<site>%s)
                     )
                     /courses/[^/]+/lectures/(?P<id>\d+)
-                    '''.format(*TeachableBaseIE._VALID_URL_SUB_TUPLE)
+                    ''' % TeachableBaseIE._VALID_URL_SUB_TUPLE
 
     _TESTS = [{
         'url': 'https://gns3.teachable.com/courses/gns3-certified-associate/lectures/6842364',
         'info_dict': {
-            'id': 'untlgzk1v7',
-            'ext': 'bin',
+            'id': 'Nq7vkXmXRA',
+            'video_id': 'Nq7vkXmXRA',
+            'ext': 'mp4',
             'title': 'Overview',
-            'description': 'md5:071463ff08b86c208811130ea1c2464c',
-            'duration': 736.4,
-            'timestamp': 1542315762,
-            'upload_date': '20181115',
             'chapter': 'Welcome',
             'chapter_number': 1,
+            'webpage_url': r're:https://player.hotmart.com/embed/Nq7vkXmXRA\?signature=.+&token=.+',
+            'width': 1920,
+            'height': 1080,
+            'thumbnail': r're:https?://.*\.(?:jpg|jpeg|webp)\?token=exp=\d+~acl=.*~hmac=[a-f0-9]+$',
         },
         'params': {
             'skip_download': True,
         },
+    }, {
+        'url': 'http://v1.upskillcourses.com/courses/119763/lectures/1747100',
+        'only_matching': True,
     }, {
         'url': 'http://v1.upskillcourses.com/courses/119763/lectures/1747100',
         'only_matching': True,
@@ -146,7 +152,7 @@ class TeachableIE(TeachableBaseIE):
         if cls._is_teachable(webpage):
             if re.match(r'https?://[^/]+/(?:courses|p)', url):
                 yield f'{cls._URL_PREFIX}{url}'
-                raise cls.StopExtraction
+                raise cls.StopExtraction()
 
     def _real_extract(self, url):
         mobj = self._match_valid_url(url)
@@ -161,13 +167,35 @@ class TeachableIE(TeachableBaseIE):
 
         webpage = self._download_webpage(url, video_id)
 
-        wistia_urls = WistiaIE._extract_embed_urls(url, webpage)
-        if not wistia_urls:
+        hotmart_container_elements = get_elements_html_by_class(
+            'hotmart_video_player', webpage
+        )
+        hotmart_urls = []
+        for hotmart_container_element in hotmart_container_elements:
+            hotmart_container_attributes = extract_attributes(hotmart_container_element)
+            attachment_id = hotmart_container_attributes['data-attachment-id']
+
+            hotmart_video_url_data = self._download_json(
+                f'https://{site}/api/v2/hotmart/private_video',
+                video_id,
+                query={'attachment_id': attachment_id},
+            )
+
+            hotmart_url = (
+                'https://player.hotmart.com/embed/'
+                f'{hotmart_video_url_data ["video_id"]}?'
+                f'signature={hotmart_video_url_data ["signature"]}&'
+                'token='
+                f'{hotmart_video_url_data ["teachable_application_key"]}'
+            )
+
+            hotmart_urls.append(hotmart_url)
+
+        if not hotmart_urls:
             if any(re.search(p, webpage) for p in (
                     r'class=["\']lecture-contents-locked',
                     r'>\s*Lecture contents locked',
                     r'id=["\']lecture-locked',
-                    # https://academy.tailoredtutors.co.uk/courses/108779/lectures/1955313
                     r'class=["\'](?:inner-)?lesson-locked',
                     r'>LESSON LOCKED<')):
                 self.raise_login_required('Lecture contents locked')
@@ -178,7 +206,7 @@ class TeachableIE(TeachableBaseIE):
         chapter = None
         chapter_number = None
         section_item = self._search_regex(
-            rf'(?s)(?P<li><li[^>]+\bdata-lecture-id=["\']{video_id}[^>]+>.+?</li>)',
+            r'(?s)(?P<li><li[^>]+\bdata-lecture-id=["\']%s[^>]+>.+?</li>)' % video_id,
             webpage, 'section item', default=None, group='li')
         if section_item:
             chapter_number = int_or_none(self._search_regex(
@@ -196,14 +224,16 @@ class TeachableIE(TeachableBaseIE):
                 if chapter_number <= len(sections):
                     chapter = sections[chapter_number - 1]
 
-        entries = [{
-            '_type': 'url_transparent',
-            'url': wistia_url,
-            'ie_key': WistiaIE.ie_key(),
-            'title': title,
-            'chapter': chapter,
-            'chapter_number': chapter_number,
-        } for wistia_url in wistia_urls]
+        entries = []
+        for hotmart_url in hotmart_urls:
+            entries.append({
+                '_type': 'url_transparent',
+                'url': hotmart_url,
+                'ie_key': HotmartIE.ie_key(),
+                'title': title,
+                'chapter': chapter,
+                'chapter_number': chapter_number,
+            })
 
         return self.playlist_result(entries, video_id, title)
 
@@ -211,11 +241,11 @@ class TeachableIE(TeachableBaseIE):
 class TeachableCourseIE(TeachableBaseIE):
     _VALID_URL = r'''(?x)
                         (?:
-                            {}https?://(?P<site_t>[a-zA-Z0-9.-]+)|
-                            https?://(?:www\.)?(?P<site>{})
+                            %shttps?://(?P<site_t>[a-zA-Z0-9.-]+)|
+                            https?://(?:www\.)?(?P<site>%s)
                         )
                         /(?:courses|p)/(?:enrolled/)?(?P<id>[^/?#&]+)
-                    '''.format(*TeachableBaseIE._VALID_URL_SUB_TUPLE)
+                    ''' % TeachableBaseIE._VALID_URL_SUB_TUPLE
     _TESTS = [{
         'url': 'http://v1.upskillcourses.com/courses/essential-web-developer-course/',
         'info_dict': {
@@ -242,7 +272,8 @@ class TeachableCourseIE(TeachableBaseIE):
 
     @classmethod
     def suitable(cls, url):
-        return False if TeachableIE.suitable(url) else super().suitable(url)
+        return False if TeachableIE.suitable(url) else super(
+            TeachableCourseIE, cls).suitable(url)
 
     def _real_extract(self, url):
         mobj = self._match_valid_url(url)
@@ -258,7 +289,7 @@ class TeachableCourseIE(TeachableBaseIE):
 
         webpage = self._download_webpage(url, course_id)
 
-        url_base = f'https://{site}/'
+        url_base = 'https://%s/' % site
 
         entries = []
 
