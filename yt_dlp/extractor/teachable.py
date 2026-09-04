@@ -3,9 +3,9 @@ import re
 from .common import InfoExtractor
 from .hotmart import HotmartIE
 from ..utils import (
+    ExtractorError,
     clean_html,
     extract_attributes,
-    ExtractorError,
     get_element_by_class,
     get_elements_html_by_class,
     int_or_none,
@@ -31,7 +31,7 @@ class TeachableBaseIE(InfoExtractor):
         'courses.workitdaily.com': 'workitdaily',
     }
 
-    _VALID_URL_SUB_TUPLE = (_URL_PREFIX, '|'.join(re.escape(site) for site in _SITES.keys()))
+    _VALID_URL_SUB_TUPLE = (_URL_PREFIX, '|'.join(re.escape(site) for site in _SITES))
 
     def _real_initialize(self):
         self._logged_in = False
@@ -152,7 +152,7 @@ class TeachableIE(TeachableBaseIE):
         if cls._is_teachable(webpage):
             if re.match(r'https?://[^/]+/(?:courses|p)', url):
                 yield f'{cls._URL_PREFIX}{url}'
-                raise cls.StopExtraction()
+                raise cls.StopExtraction
 
     def _real_extract(self, url):
         mobj = self._match_valid_url(url)
@@ -168,7 +168,7 @@ class TeachableIE(TeachableBaseIE):
         webpage = self._download_webpage(url, video_id)
 
         hotmart_container_elements = get_elements_html_by_class(
-            'hotmart_video_player', webpage
+            'hotmart_video_player', webpage,
         )
         hotmart_urls = []
         for hotmart_container_element in hotmart_container_elements:
@@ -272,8 +272,7 @@ class TeachableCourseIE(TeachableBaseIE):
 
     @classmethod
     def suitable(cls, url):
-        return False if TeachableIE.suitable(url) else super(
-            TeachableCourseIE, cls).suitable(url)
+        return False if TeachableIE.suitable(url) else super().suitable(url)
 
     def _real_extract(self, url):
         mobj = self._match_valid_url(url)

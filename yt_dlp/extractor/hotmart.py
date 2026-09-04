@@ -25,7 +25,7 @@ class HotmartIE(InfoExtractor):
                     r're:https?://.*\.(?:jpg|jpeg|png|gif)\?token=exp=\d+~acl=.*~hmac=[a-f0-9]+$'
                 ),
             },
-        }
+        },
     ]
 
     def _real_extract(self, url):
@@ -58,7 +58,7 @@ class HotmartIE(InfoExtractor):
 
         title = self._html_search_meta(
             ['og:title', 'title', 'twitter:title'],
-            webpage, 'title', default='Hotmart video #' + video_id
+            webpage, 'title', default='Hotmart video #' + video_id,
         )
 
         url = traverse_obj(
@@ -79,9 +79,15 @@ class HotmartIE(InfoExtractor):
             expected_type=url_or_none,
         )
 
+        # The VOD CDN rejects manifest and segment requests that carry no
+        # player.hotmart.com Referer with HTTP 403, so send it on the manifest
+        # request and pin it onto every extracted format.
+        headers = {'Referer': 'https://player.hotmart.com/'}
         formats, subtitles = self._extract_m3u8_formats_and_subtitles(
-            url, video_id, 'mp4', fatal=False
+            url, video_id, 'mp4', fatal=False, headers=headers,
         )
+        for f in formats:
+            f.setdefault('http_headers', {}).update(headers)
 
         description = self._og_search_description(webpage, default=None)
         chapter = None
